@@ -340,6 +340,31 @@ async fn list_entities_inner(
     // apply the discriminator on every result, not just the type search.
     let matches_entity = |r: &PdtSearchResult| config.tags_match(&r.tags);
 
+    // Fail loud (9ca7811f): attached_to is a RELATION filter — it matches
+    // assets linked to the target by a DECLARED relation field. An entity
+    // type with no relation fields can never match anything, and a silent
+    // 200-empty is the lying-empty class (fail loud beats fail silent):
+    // restore flows wrongly conclude "no memories for this profile". The
+    // three memory families + agent-identity declare none, so the filter
+    // returned EMPTY for every key on every fame list endpoint while the
+    // spec advertised it (reproduced 2026-11-07: attached_to=<id> →
+    // 200/total=0 against a 212-record store). Reject with a 400 naming
+    // the gap; the workaround is the unfiltered list + client-side
+    // filtering.
+    if query.attached_to.is_some() && config.relation_fields().is_empty() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({
+                "error": format!(
+                    "attached_to filter not supported for entity type '{}': \
+                     no relation fields declared — the filter can never match; \
+                     list unfiltered and filter client-side",
+                    slug
+                )
+            })),
+        ));
+    }
+
     // If attached_to filter is set, we need to find assets related to that ID
     let mut entities: Vec<Value> = if let Some(ref attached_to_id) = query.attached_to {
         // 1. Find all assets of this type
@@ -3585,5 +3610,105 @@ mod get_discrimination_tests {
             }
             Ok(_) => panic!("garbage payload must not resolve as an entity"),
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Tests — attached_to filter fail-loud guard (issue 9ca7811f)
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod attached_to_filter_tests {
+    //! The attached_to list filter is a RELATION filter: it matches assets
+    //! linked to the target by a DECLARED relation field. Fame's served set
+    //! (three memory families + agent-identity) declares NO relation fields,
+    //! so the old filter returned a silent 200-empty for EVERY key on EVERY
+    //! list endpoint while the spec advertised the param (9ca7811f,
+    //! reproduced 2026-11-07: attached_to=<id> → 200/total=0 against a
+    //! 212-record store). The guard rejects loudly; these tests pin it shut.
+
+    use super::*;
+    use crate::pdt::PdtClient;
+    use serde_json::json;
+    use std::sync::Arc;
+
+    /// Minimal AppState over the mock PDT — same tier pattern as
+    /// get_discrimination_tests. The 400 fires BEFORE any PDT call, so the
+    /// guard is tier-independent.
+    async fn state_against(mock_base: &str) -> AppState {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("entities");
+        let entity_configs: Vec<_> =
+            crate::entity_config::load_entity_configs(dir.to_str().unwrap())
+                .into_iter()
+                .map(Arc::new)
+                .collect();
+        let config: crate::config::Config = toml::from_str(&format!(
+            "host = '127.0.0.1'\nport = 0\npdt_url = '{mock_base}'"
+        ))
+        .expect("minimal test config parses");
+        AppState {
+            config: Arc::new(config),
+            pdt: Arc::new(PdtClient::new(mock_base)),
+            authorizer: None,
+            entity_configs,
+        }
+    }
+
+    /// attached_to on a relation-less type → loud 400 naming the gap, never
+    /// a silent 200-empty. ALL FOUR served types are relation-less — the
+    /// guard covers every fame list endpoint.
+    #[tokio::test]
+    async fn attached_to_on_relationless_type_is_loud_400() {
+        let base = super::identity_content_tests::spawn_mock_pdt().await;
+        let state = state_against(&base).await;
+
+        for slug in [
+            "episodic-memory",
+            "semantic-memory",
+            "procedural-memory",
+            "agent-identity",
+        ] {
+            let query = ListEntitiesQuery {
+                status: None,
+                attached_to: Some("5775da9e-a60d-4fb0-aaf2-3edc3c5b2c77".to_string()),
+                limit: None,
+                verbose: None,
+            };
+            let err = list_entities_inner(&state, None, None, slug, &query)
+                .await
+                .expect_err(&format!(
+                    "{slug}: attached_to on a relation-less type must 400, not lie empty"
+                ));
+            assert_eq!(err.0, StatusCode::BAD_REQUEST, "{slug}: loud 400");
+            let msg = err.1 .0["error"].as_str().unwrap_or_default();
+            assert!(
+                msg.contains("attached_to filter not supported"),
+                "{slug}: message names the unsupported filter, got: {msg}"
+            );
+            assert!(
+                msg.contains("no relation fields"),
+                "{slug}: message names the root cause, got: {msg}"
+            );
+        }
+    }
+
+    /// Control: the same list WITHOUT attached_to still serves — the 400 is
+    /// attached_to-specific, not a blanket list regression.
+    #[tokio::test]
+    async fn list_without_attached_to_still_serves() {
+        let base = super::identity_content_tests::spawn_mock_pdt().await;
+        let state = state_against(&base).await;
+
+        let query = ListEntitiesQuery {
+            status: None,
+            attached_to: None,
+            limit: None,
+            verbose: None,
+        };
+        let resp = list_entities_inner(&state, None, None, "episodic-memory", &query)
+            .await
+            .expect("unfiltered list must serve");
+        assert_eq!(resp.0["total"], json!(0), "empty mock store, honest total");
+        assert_eq!(resp.0["returned"], json!(0));
     }
 }

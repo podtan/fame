@@ -33,15 +33,6 @@
             }
           },
           {
-            "name": "attached_to",
-            "in": "query",
-            "description": "Filter by relation target (e.g. project ID)",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "description": "Max rows returned. DEFAULT 20 (newest-first by updated_at) — a naive list call can never flood a context. Response always carries the true total + returned. Pass a larger limit (e.g. 10000) for a deliberate full inventory.",
@@ -286,15 +277,6 @@
             }
           },
           {
-            "name": "attached_to",
-            "in": "query",
-            "description": "Filter by relation target (e.g. project ID)",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "description": "Max rows returned. DEFAULT 20 (newest-first by updated_at) — a naive list call can never flood a context. Response always carries the true total + returned. Pass a larger limit (e.g. 10000) for a deliberate full inventory.",
@@ -457,15 +439,6 @@
             }
           },
           {
-            "name": "attached_to",
-            "in": "query",
-            "description": "Filter by relation target (e.g. project ID)",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
             "name": "limit",
             "in": "query",
             "description": "Max rows returned. DEFAULT 20 (newest-first by updated_at) — a naive list call can never flood a context. Response always carries the true total + returned. Pass a larger limit (e.g. 10000) for a deliberate full inventory.",
@@ -625,15 +598,6 @@
                 "active",
                 "archived"
               ]
-            }
-          },
-          {
-            "name": "attached_to",
-            "in": "query",
-            "description": "Filter by relation target (e.g. project ID)",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           },
           {

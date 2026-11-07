@@ -91,6 +91,14 @@ pub fn generate_merged_openapi(configs: &[Arc<EntityConfig>]) -> OpenApi {
         let paths = &mut spec["paths"];
 
         // GET /{base} — list
+        // attached_to is a RELATION filter — only advertise it for entity
+        // types that DECLARE relation fields (9ca7811f): a relation-less
+        // type can never match, and a spec-advertised param that always
+        // returns empty is the lying-empty class on the MCP tool surface
+        // (the bridge generates tool params from this spec). Fame's served
+        // set declares no relation fields today, so the param leaves every
+        // fame list endpoint; a future relation-bearing type gets it back
+        // automatically.
         let mut list_params = vec![
             json!({
                 "name": "status",
@@ -98,13 +106,6 @@ pub fn generate_merged_openapi(configs: &[Arc<EntityConfig>]) -> OpenApi {
                 "required": false,
                 "schema": {"type": "string"},
                 "description": "Filter by status"
-            }),
-            json!({
-                "name": "attached_to",
-                "in": "query",
-                "required": false,
-                "schema": {"type": "string"},
-                "description": "Filter by relation target (e.g. project ID)"
             }),
             json!({
                 "name": "limit",
@@ -121,6 +122,15 @@ pub fn generate_merged_openapi(configs: &[Arc<EntityConfig>]) -> OpenApi {
                 "description": "Full list rows: 200-char title, created_at, family metadata (consolidated/outcome/source), full-precision updated_at. Default false = slim rows (id, title <=80, status, updated_at minute-precision UTC). Full content is GET-by-id only in both shapes."
             }),
         ];
+        if !config.relation_fields().is_empty() {
+            list_params.push(json!({
+                "name": "attached_to",
+                "in": "query",
+                "required": false,
+                "schema": {"type": "string"},
+                "description": "Filter by relation target (e.g. project ID)"
+            }));
+        }
 
         // Add enum values to status param if available
         if let Some(values) = config.status_values() {
@@ -595,6 +605,95 @@ mod tests {
         assert_eq!(
             inst["required"], false,
             "X-Instance-Id must be OPTIONAL on the content route (b8aa906b): the absent-header form must have spec surface — the bridge injects the instance from the URL agent_id"
+        );
+    }
+
+    /// The spec must NOT advertise attached_to for entity types that declare
+    /// NO relation fields (9ca7811f): a relation-less type can never match
+    /// the filter, and a spec-advertised param that always returns empty is
+    /// the lying-empty class on the MCP tool surface (the bridge generates
+    /// tool params from this spec). All four served types are relation-less.
+    #[test]
+    fn spec_omits_attached_to_for_relationless_types() {
+        let configs = test_configs();
+        assert!(
+            configs.iter().all(|c| c.relation_fields().is_empty()),
+            "precondition: the served set declares no relation fields — update this test if a relation-bearing type lands"
+        );
+
+        let api = generate_merged_openapi(&configs);
+        let spec: Value = serde_json::to_value(&api).unwrap();
+
+        for slug in [
+            "episodic-memorys",
+            "procedural-memorys",
+            "semantic-memorys",
+            "agent-identitys",
+        ] {
+            let path = format!("/api/v1/{slug}");
+            let params = spec["paths"][&path]["get"]["parameters"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{path}: list route missing from spec"));
+            let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+            assert!(
+                !names.contains(&"attached_to"),
+                "{path}: attached_to advertised on a relation-less type — the lying-empty class back on the MCP surface"
+            );
+            // The other list params stay.
+            assert!(names.contains(&"status"), "{path}: status param missing");
+            assert!(names.contains(&"limit"), "{path}: limit param missing");
+            assert!(names.contains(&"verbose"), "{path}: verbose param missing");
+        }
+    }
+
+    /// Positive control: a config WITH a declared relation field keeps the
+    /// attached_to param in the spec — the subtract is conditional, not a
+    /// blanket removal.
+    #[test]
+    fn spec_keeps_attached_to_for_relation_bearing_types() {
+        let toml_src = r#"
+[entity]
+name = "Document"
+slug = "document"
+title_prefix = "Document: "
+handler = "generic"
+
+[entity.default_tags]
+type = "document"
+
+[entity.cedar]
+action_create = "CreateDocument"
+action_read = "ViewDocument"
+action_edit = "EditDocument"
+action_delete = "DeleteDocument"
+
+[entity.fields.title]
+type = "text"
+required = true
+map = "title_suffix"
+in_views = ["list", "detail"]
+
+[entity.fields.attached_to]
+type = "relation"
+target_entity = "any"
+relation_type = "related_to"
+in_views = ["list", "detail"]
+"#;
+        let file: EntityFile = toml::from_str(toml_src).unwrap();
+        assert!(
+            !file.entity.relation_fields().is_empty(),
+            "fixture declares a relation field"
+        );
+        let api = generate_merged_openapi(&[Arc::new(file.entity)]);
+        let spec: Value = serde_json::to_value(&api).unwrap();
+
+        let params = spec["paths"]["/api/v1/documents"]["get"]["parameters"]
+            .as_array()
+            .expect("document list route missing from spec");
+        let names: Vec<&str> = params.iter().filter_map(|p| p["name"].as_str()).collect();
+        assert!(
+            names.contains(&"attached_to"),
+            "a relation-bearing type keeps the attached_to param in the spec"
         );
     }
 }
