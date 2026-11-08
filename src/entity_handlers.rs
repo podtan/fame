@@ -1497,6 +1497,24 @@ async fn update_identity_content_inner(
         )
     })?;
 
+    // Malformed ids are a CALLER transcription error, not absence — 422
+    // validation error before any fetch, never 404 (issue 91ef0f8b
+    // convention, mirrored from the GET boundary). PDT v0.3.33 now answers
+    // by-id reads of non-UUID ids with 422 MALFORMED_ID (short-id prefix
+    // resolution release, 1a512f4); without this boundary that envelope
+    // surfaced as a spurious Failed → 500 on the fallback-resolve path
+    // (gate leg 3, 133rd session) — the boundary keeps the resolve path
+    // UUID-only.
+    if uuid::Uuid::parse_str(id).is_err() {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "error": "Malformed id: entity ids are UUIDs",
+                "got": id,
+            })),
+        ));
+    }
+
     // Asset resolution — scoped first, home-instance second, unscoped
     // fallback (word cb8f70e8 + acceptance case 3; b8aa906b). With the header
     // absent the first fetch IS the unscoped read, so a miss there is true
@@ -1514,10 +1532,9 @@ async fn update_identity_content_inner(
             );
             // HOME-INSTANCE LANE (b8aa906b): try the id-keyed nested DB (the
             // bridge-URL contract) — UUID ids ONLY: a non-UUID id cannot key
-            // a store (PDT validate_uuid → InvalidId → 400) and would
-            // surface as a spurious Failed → 500; non-UUID ids skip straight
-            // to the unscoped fallback (the update boundary keeps its
-            // loud-404-for-unknown semantics — unknown_identity_is_loud_404).
+            // a store. Non-UUID ids 422 at the update boundary before any
+            // fetch (91ef0f8b convention), so this parse is belt-and-
+            // suspenders defense on the resolve path.
             let home_fetch = match uuid::Uuid::parse_str(id) {
                 Ok(_) => Some(
                     state
@@ -1933,6 +1950,11 @@ mod identity_content_tests {
     pub(super) const DEGENERATE_ID: &str = "00000000-0000-4000-8000-00000000d000";
     pub(super) const GARBAGE_ID: &str = "00000000-0000-4000-8000-00000000d001";
     pub(super) const ABSENT_ID: &str = "00000000-0000-4000-8000-00000000d002";
+    /// UUID-form absent id for the identity-UPDATE unknown case (91ef0f8b
+    /// fixture convention: realistic wire — a valid UUID that exists nowhere,
+    /// so the loud-404-for-unknown semantics are pinned against the REAL
+    /// envelope, not a non-UUID shortcut).
+    const IDENTITY_ABSENT_ID: &str = "00000000-0000-4000-8000-00000000d003";
 
     fn user_with(role: &str, groups: &[&str]) -> AuthenticatedUser {
         AuthenticatedUser {
@@ -2486,7 +2508,10 @@ mod identity_content_tests {
         assert_eq!(idents.len(), 1, "zero duplicate identity records");
     }
 
-    /// Unknown identity → loud 404, never create-on-miss.
+    /// Unknown identity (valid UUID, absent everywhere) → loud 404, never
+    /// create-on-miss. The id is UUID-form per the 91ef0f8b fixture
+    /// convention — a non-UUID id is a transcription error (422 at the
+    /// boundary, malformed_identity_id_is_422), not an unknown identity.
     #[tokio::test]
     async fn unknown_identity_is_loud_404() {
         let env = test_env().await;
@@ -2494,7 +2519,7 @@ mod identity_content_tests {
             &env,
             &user_with("admin", &[]),
             Some(&env.agent),
-            "ident-missing",
+            IDENTITY_ABSENT_ID,
             body(NEW),
         )
         .await
@@ -2505,6 +2530,39 @@ mod identity_content_tests {
                 .as_str()
                 .unwrap()
                 .contains("Agent identity not found"),
+            "loud message: {}",
+            err.1 .0
+        );
+        // Never create-on-miss: still exactly ONE identity record.
+        let idents = env
+            .state
+            .pdt
+            .for_instance(Some(&env.agent))
+            .search_by_tag("type", "agent-identity", None)
+            .await
+            .expect("identity search");
+        assert_eq!(idents.len(), 1, "no identity record was created on miss");
+    }
+
+    /// Malformed (non-UUID) id on the identity-UPDATE path → 422 at the
+    /// boundary, never 500, never 404 (91ef0f8b convention; the 133rd-session
+    /// regression: PDT v0.3.33's 422 MALFORMED_ID envelope surfaced as a
+    /// spurious Failed → 500 on the fallback-resolve path).
+    #[tokio::test]
+    async fn malformed_identity_id_is_422() {
+        let env = test_env().await;
+        let err = call(
+            &env,
+            &user_with("admin", &[]),
+            Some(&env.agent),
+            "ident-missing",
+            body(NEW),
+        )
+        .await
+        .expect_err("malformed id must 422");
+        assert_eq!(err.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            err.1 .0["error"].as_str().unwrap().contains("Malformed id"),
             "loud message: {}",
             err.1 .0
         );
