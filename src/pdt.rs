@@ -130,8 +130,43 @@ pub enum AssetFetch {
     Found(Box<PdtAsset>),
     /// PDT answered 404 for this id — genuinely absent (or wrong instance).
     NotFound,
+    /// PDT answered 403 for this id — the asset EXISTS (the denial names it)
+    /// but the caller lacks View. Terminal: never re-labeled as absence
+    /// (a fall-through would render 404 — the lying-absence shape) and never
+    /// as 500-broken (the server is fine; the caller is denied). Carries the
+    /// substrate's denial message (request_id included) for the envelope.
+    /// (issue 2bd0993d — drain-gap specimens b17f484b/628a249a/4959fea7
+    /// rendered as 500 for two sessions; CPO-ruled honest-mapping revisit
+    /// post-restoration.)
+    Denied(String),
     /// Transport or decode failure — fame-side or PDT-side fault, NOT absence.
     Failed(anyhow::Error),
+}
+
+/// Classification of a failed PDT by-id read (envelope honesty). The
+/// substrate's status is the caller's truth: 404 is absence, 403 is denial
+/// (existence proven by the denial naming the asset), anything else is a
+/// genuine failure. Pure so the semantics are unit-testable without a
+/// substrate (the drain-gap 403 form is not reproducible against the
+/// permissive fixture).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PdtReadError {
+    NotFound,
+    AccessDenied,
+    Failed,
+}
+
+/// Classify a `get_asset_instance` error by its message prefix — the same
+/// discrimination `fetch_asset` performs (the "PDT asset not found" prefix
+/// convention, issue 0473c444).
+pub fn classify_pdt_read_error(msg: &str) -> PdtReadError {
+    if msg.starts_with("PDT asset not found") {
+        PdtReadError::NotFound
+    } else if msg.starts_with("PDT access denied") {
+        PdtReadError::AccessDenied
+    } else {
+        PdtReadError::Failed
+    }
 }
 
 /// Compact tag summary from search results (no id, added_by, added_at)
@@ -433,13 +468,24 @@ impl PdtClient {
             Ok(asset) => AssetFetch::Found(Box::new(asset)),
             Err(e) => {
                 let msg = e.to_string();
-                if msg.starts_with("PDT asset not found") {
-                    AssetFetch::NotFound
-                } else {
-                    // Fail LOUD at the choke point: a 500 with no journal
-                    // line is its own bug (issue 0473c444 secondary finding).
-                    tracing::error!(asset_id = %id, "PDT asset fetch failed: {msg}");
-                    AssetFetch::Failed(e)
+                match classify_pdt_read_error(&msg) {
+                    PdtReadError::NotFound => AssetFetch::NotFound,
+                    PdtReadError::AccessDenied => {
+                        // Fail LOUD at the choke point: a denial is a journal
+                        // event (the drain-gap window rendered these as
+                        // silent 500s for two sessions).
+                        tracing::error!(asset_id = %id, "PDT asset fetch DENIED: {msg}");
+                        AssetFetch::Denied(msg)
+                    }
+                    // A transport/decode failure is NOT absence — never mask
+                    // it as 404 (issue 0473c444: a live asset read as 404 for
+                    // days because its payload tripped the decode; the
+                    // failure is already logged loudly at the fetch choke
+                    // point).
+                    PdtReadError::Failed => {
+                        tracing::error!(asset_id = %id, "PDT asset fetch failed: {msg}");
+                        AssetFetch::Failed(e)
+                    }
                 }
             }
         }
@@ -462,6 +508,13 @@ impl PdtClient {
             let body = resp.text().await.unwrap_or_default();
             if status == reqwest::StatusCode::NOT_FOUND {
                 anyhow::bail!("PDT asset not found (404): {id}");
+            }
+            if status == reqwest::StatusCode::FORBIDDEN {
+                // Denial is NOT a server fault: the asset resolved (the 403
+                // names it) but the caller lacks View. Distinct prefix so
+                // fetch_asset can classify it (issue 2bd0993d — the drain-gap
+                // 403s surfaced as spurious 500s through the generic arm).
+                anyhow::bail!("PDT access denied (403): {id}: {body}");
             }
             anyhow::bail!("PDT get_asset failed ({}): {}", status, body);
         }
@@ -891,6 +944,7 @@ impl<'a> InstancePdtClient<'a> {
                 .find(|t| t.category == category)
                 .map(|t| t.id.clone()),
             AssetFetch::NotFound => anyhow::bail!("PDT asset not found (404): {id}"),
+            AssetFetch::Denied(msg) => anyhow::bail!("{msg}"),
             AssetFetch::Failed(e) => return Err(e),
         };
 
@@ -950,6 +1004,7 @@ impl<'a> InstancePdtClient<'a> {
         match self.fetch_asset(id, token).await {
             AssetFetch::Found(asset) => Ok(*asset),
             AssetFetch::NotFound => anyhow::bail!("PDT asset not found (404): {id}"),
+            AssetFetch::Denied(msg) => anyhow::bail!("{msg}"),
             AssetFetch::Failed(e) => Err(e),
         }
     }
@@ -1160,7 +1215,7 @@ mod pdt_error_envelope_guard {
     //! the mask sent diagnosis toward "PDT response shape changed" instead of
     //! the DB failure. These pin the honest-failure contract for every
     //! parse_pdt_response call site (8 sites, write paths included).
-    use super::{parse_pdt_response, PdtAsset};
+    use super::{classify_pdt_read_error, parse_pdt_response, PdtAsset, PdtReadError};
 
     fn response(status: u16, body: &str) -> reqwest::Response {
         reqwest::Response::from(
@@ -1245,5 +1300,56 @@ mod pdt_error_envelope_guard {
             !msg.contains("missing field"),
             "parse mask gone, got: {msg}"
         );
+    }
+
+    /// Envelope-honesty classifier (issue 2bd0993d): 404-prefix is absence,
+    /// 403-prefix is denial (existence proven by the denial naming the
+    /// asset), everything else is a genuine failure. The drain-gap 403s
+    /// (b17f484b/628a249a/4959fea7) rode the generic arm into spurious 500s
+    /// for two sessions — the classifier is the discrimination the handlers
+    /// map to honest envelopes. Pure-function guards: the 403 form is not
+    /// reproducible against the permissive fixture, so the semantics are
+    /// pinned here.
+    #[test]
+    fn classifier_404_prefix_is_not_found() {
+        assert_eq!(
+            classify_pdt_read_error("PDT asset not found (404): 5775da9e"),
+            PdtReadError::NotFound
+        );
+    }
+
+    #[test]
+    fn classifier_403_prefix_is_access_denied() {
+        assert_eq!(
+            classify_pdt_read_error(
+                "PDT access denied (403): 5775da9e: {\"error\":\"no 'View' permission on asset 5775da9e\",\"request_id\":\"4959fea7\"}"
+            ),
+            PdtReadError::AccessDenied
+        );
+    }
+
+    #[test]
+    fn classifier_generic_failure_is_failed() {
+        assert_eq!(
+            classify_pdt_read_error("PDT get_asset failed (500): {\"error\":\"DATABASE_ERROR\"}"),
+            PdtReadError::Failed
+        );
+        assert_eq!(
+            classify_pdt_read_error("PDT get_asset failed (422): MALFORMED_ID"),
+            PdtReadError::Failed
+        );
+        assert_eq!(classify_pdt_read_error(""), PdtReadError::Failed);
+    }
+
+    #[test]
+    fn classifier_denial_message_shape_roundtrips() {
+        // The get_asset_instance 403 arm's message MUST keep the
+        // "PDT access denied" prefix the classifier keys on — a rewording
+        // here without the classifier silently regresses to Failed → 500.
+        let id = "5775da9e-a60d-4fb0-aaf2-3edc3c5b2c77";
+        let body = "{\"error\":\"no 'View' permission on asset\"}";
+        let msg = format!("PDT access denied (403): {id}: {body}");
+        assert_eq!(classify_pdt_read_error(&msg), PdtReadError::AccessDenied);
+        assert!(msg.contains(id), "denial names the asset (existence proof)");
     }
 }

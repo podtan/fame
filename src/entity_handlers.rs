@@ -616,6 +616,12 @@ async fn get_entity_inner(
                 Json(json!({"error": e.to_string()})),
             ))
         }
+        // A View-denial is NOT a server fault — the asset EXISTS (the denial
+        // names it); honest 403, never 500 (issue 2bd0993d: the drain-gap
+        // 403s rendered as 500 for two sessions).
+        AssetFetch::Denied(msg) => {
+            return Err((StatusCode::FORBIDDEN, Json(json!({"error": msg}))))
+        }
     };
 
     // Type guard: an asset requested via /semantic-memory/{id} must actually
@@ -1553,6 +1559,12 @@ async fn update_identity_content_inner(
                         Json(json!({"error": e.to_string()})),
                     ))
                 }
+                // Denial is TERMINAL on the resolve chain: the asset exists
+                // (the denial names it) — falling through would render a
+                // lying 404 if a later lane misses (issue 2bd0993d).
+                Some(AssetFetch::Denied(msg)) => {
+                    return Err((StatusCode::FORBIDDEN, Json(json!({"error": msg}))))
+                }
                 _ => {
                     if matches!(home_fetch, Some(AssetFetch::NotFound)) {
                         tracing::info!(
@@ -1575,6 +1587,10 @@ async fn update_identity_content_inner(
                                 Json(json!({"error": e.to_string()})),
                             ))
                         }
+                        // Terminal here too — same lying-404 hazard.
+                        AssetFetch::Denied(msg) => {
+                            return Err((StatusCode::FORBIDDEN, Json(json!({"error": msg}))))
+                        }
                     }
                 }
             }
@@ -1590,6 +1606,11 @@ async fn update_identity_content_inner(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({"error": e.to_string()})),
             ))
+        }
+        // Denial on the FIRST (scoped) lane is equally terminal — the asset
+        // resolved in the routed store; no fallback lane may re-label it.
+        AssetFetch::Denied(msg) => {
+            return Err((StatusCode::FORBIDDEN, Json(json!({"error": msg}))))
         }
     };
     let pdt = state.pdt.for_instance(resolved_instance.as_deref());
