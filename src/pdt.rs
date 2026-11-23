@@ -646,13 +646,28 @@ impl PdtClient {
         }
 
         let url = format!("{}/api/assets/{}/tags", self.base_url, id);
-        self.req(reqwest::Method::POST, url, token)
+        // Loud POST — mirrors the scoped variant (and the DELETE leg above):
+        // send() alone never raises on 4xx/5xx, so an unchecked tag-create
+        // would silently no-op the status flip behind a lying 200 carrying
+        // the stale status (3efb7982 rider; the scoped variant has had this
+        // check since the delete-then-post rewrite).
+        let resp = self
+            .req(reqwest::Method::POST, url, token)
             .json(&CreateTagRequest {
                 category: category.to_string(),
                 value: value.to_string(),
             })
             .send()
             .await?;
+        let status = resp.status();
+        let bytes = resp.bytes().await?;
+        if !status.is_success() {
+            anyhow::bail!(
+                "PDT tag create failed ({}): {}",
+                status,
+                String::from_utf8_lossy(&bytes)
+            );
+        }
 
         self.get_asset(id, token).await
     }
