@@ -69,6 +69,7 @@
         "tags": [
           "entities"
         ],
+        "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first.",
         "operationId": "create_agent-identity",
         "requestBody": {
           "content": {
@@ -313,6 +314,7 @@
         "tags": [
           "entities"
         ],
+        "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first.",
         "operationId": "create_episodic-memory",
         "requestBody": {
           "content": {
@@ -475,6 +477,7 @@
         "tags": [
           "entities"
         ],
+        "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first.",
         "operationId": "create_procedural-memory",
         "requestBody": {
           "content": {
@@ -637,6 +640,7 @@
         "tags": [
           "entities"
         ],
+        "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first.",
         "operationId": "create_semantic-memory",
         "requestBody": {
           "content": {
@@ -814,7 +818,8 @@
             "type": "string"
           },
           "content": {
-            "type": "string"
+            "type": "string",
+            "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first."
           },
           "status": {
             "type": "string",
@@ -845,7 +850,8 @@
             ]
           },
           "content": {
-            "type": "string"
+            "type": "string",
+            "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first."
           },
           "domain": {
             "type": "array"
@@ -883,7 +889,8 @@
         ],
         "properties": {
           "content": {
-            "type": "string"
+            "type": "string",
+            "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first."
           },
           "domain": {
             "type": "array"
@@ -937,7 +944,8 @@
             "type": "object"
           },
           "content": {
-            "type": "string"
+            "type": "string",
+            "description": "Soft limit (documented, not enforced): keep single-create content ≤ ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first."
           },
           "domain": {
             "type": "array"

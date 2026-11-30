@@ -159,6 +159,7 @@ pub fn generate_merged_openapi(configs: &[Arc<EntityConfig>]) -> OpenApi {
             "post": {
                 "operationId": format!("create_{}", config.slug),
                 "tags": ["entities"],
+                "description": CONTENT_SOFT_LIMIT_NOTE,
                 "requestBody": {
                     "content": {
                         "application/json": {
@@ -379,6 +380,14 @@ fn generate_entity_schema_json(config: &EntityConfig) -> Value {
     })
 }
 
+/// Soft-limit note surfaced on every create tool (d8f713df mitigation,
+/// CPO-accepted 546c3438): documents the transport-layer practical budget —
+/// fame itself has NO server-side size gate (re-verified at HEAD 4332017);
+/// oversized tool-call payloads have historically dropped EN ROUTE
+/// (abk parse laundering, fixed abk 0.22.9; residual seat/session-variable).
+/// A note in the tool schema, not a gate — per the ruling.
+const CONTENT_SOFT_LIMIT_NOTE: &str = "Soft limit (documented, not enforced): keep single-create content \u{2264} ~25,000 characters — larger tool-call payloads have historically dropped en route (transport-layer, seat-variable); fame has NO server-side size gate. For larger records: split into multiple creates and cross-reference by id, or compress the oldest closed-arc records first.";
+
 /// Generate the create request schema for an entity.
 fn generate_create_schema_json(config: &EntityConfig) -> Value {
     let mut props = Map::new();
@@ -400,6 +409,13 @@ fn generate_create_schema_json(config: &EntityConfig) -> Value {
         if let Some(values) = &field_config.values {
             field_schema["enum"] =
                 Value::Array(values.iter().map(|v| Value::String(v.clone())).collect());
+        }
+
+        // The content field carries the documented soft-limit note on every
+        // create schema (d8f713df mitigation) — the exact parameter where
+        // oversized payloads land.
+        if field_name == "content" {
+            field_schema["description"] = Value::String(CONTENT_SOFT_LIMIT_NOTE.to_string());
         }
 
         props.insert(field_name.clone(), field_schema);
@@ -695,5 +711,46 @@ in_views = ["list", "detail"]
             names.contains(&"attached_to"),
             "a relation-bearing type keeps the attached_to param in the spec"
         );
+    }
+
+    /// Every create tool documents the soft limit on its content surface
+    /// (d8f713df mitigation, CPO-accepted 546c3438): the Create*Request
+    /// schema's content property AND the create POST operation description
+    /// carry the note — a note in the tool schema, not a gate. Guards the
+    /// bridge contract: the aether tool surface is generated from this spec,
+    /// so a regressed description re-hides the transport budget that burned
+    /// large-write seats (25k–46k drops, specimen 95ac3520).
+    #[test]
+    fn create_tools_document_content_soft_limit() {
+        let configs = test_configs();
+        let api = generate_merged_openapi(&configs);
+        let spec: Value = serde_json::to_value(&api).unwrap();
+
+        for config in &configs {
+            // Schema keys use the entity name verbatim (spaces included) —
+            // same convention as generate_merged_openapi (line ~72).
+            let schema_name = format!("Create{}Request", config.name);
+
+            // Property-level: the content field carries the note.
+            let content_desc = spec["components"]["schemas"][&schema_name]["properties"]["content"]
+                ["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{schema_name}: content property missing"));
+            assert!(
+                content_desc.contains(CONTENT_SOFT_LIMIT_NOTE),
+                "{schema_name}: content description missing the soft-limit note"
+            );
+
+            // Operation-level: the create POST carries the note (tool-level
+            // description surface for spec-driven bridges).
+            let path = format!("/api/v1/{}s", config.slug);
+            let op_desc = spec["paths"][&path]["post"]["description"]
+                .as_str()
+                .unwrap_or_else(|| panic!("{path}: create POST missing description"));
+            assert!(
+                op_desc.contains(CONTENT_SOFT_LIMIT_NOTE),
+                "{path}: create POST description missing the soft-limit note"
+            );
+        }
     }
 }
