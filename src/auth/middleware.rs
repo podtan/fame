@@ -147,7 +147,16 @@ where
                              signal (default-role fallback removed, request fails loudly): {}",
                             e
                         );
-                        return Ok(AuthError::EnrichmentFailed(format!("{}", e)).into_response());
+                        return Ok(AuthError::EnrichmentFailed {
+                            // f7348414/17286174: mirror the pep classification
+                            // into the structured field — the envelope's
+                            // `retryable` and the `detail` narrative must
+                            // never disagree (pre-fix: hardcoded true vs the
+                            // Display-embedded "(retryable=false)").
+                            reason: format!("{}", e),
+                            retryable: e.retryable(),
+                        }
+                        .into_response());
                     }
                     req.extensions_mut().insert(claims);
                     inner.call(req).await

@@ -22,12 +22,24 @@ pub enum AuthError {
     /// Wire contract (spec-fixed, not left to taste):
     /// - status 401
     /// - `WWW-Authenticate: Bearer error="invalid_token"` (RFC 6750)
-    /// - JSON body: `{"error":"token_expired","retryable":true,"detail":…}`
+    /// - JSON body: `{"error":"token_expired","retryable":<classification>,"detail":…}`
     ///   so a client can mechanically distinguish retryable authn failure
     ///   from a real authz denial (403 is NEVER retryable).
+    /// - `retryable` MIRRORS the upstream (pep) enrichment classification —
+    ///   one source of truth, never a hardcoded constant. `true` = transient
+    ///   upstream failure (5xx/429/transport): a plain retry may succeed.
+    ///   `false` = the userinfo endpoint REJECTED this token (400/401
+    ///   invalid_token): retrying with the same bearer is futile; the
+    ///   credential layer must re-mint before a retry can succeed (the
+    ///   trustee client-leg cure consumes exactly this signal). The
+    ///   pre-0.3.22 hardcoded `retryable:true` produced a self-contradictory
+    ///   envelope whenever pep classified the failure terminal (`detail`
+    ///   carried "(retryable=false)" while the structured field said true) —
+    ///   wrong retry policy whichever signal a client honored (window-4..7
+    ///   specimen class, f7348414/17286174).
     /// - occurrence journaled at WARN with the underlying reason.
-    #[error("Token enrichment failed: {0}")]
-    EnrichmentFailed(String),
+    #[error("Token enrichment failed: {reason}")]
+    EnrichmentFailed { reason: String, retryable: bool },
     #[error("PEP error: {0}")]
     PepError(#[from] pep::error::PepError),
 }
@@ -47,14 +59,14 @@ impl AuthError {
 impl IntoResponse for AuthError {
     fn into_response(self) -> Response {
         match self {
-            AuthError::EnrichmentFailed(reason) => {
+            AuthError::EnrichmentFailed { reason, retryable } => {
                 let body = serde_json::json!({
-                    // Uniform machine-readable contract: any 401 from this
-                    // service is retryable-exactly-once; `detail` preserves
-                    // the underlying cause (invalid_token, IdP outage, …)
-                    // for operators without changing client handling.
+                    // Uniform machine-readable contract: the 401 body's
+                    // `retryable` mirrors the upstream enrichment
+                    // classification (see the variant doc) — the structured
+                    // field and the `detail` narrative can never disagree.
                     "error": "token_expired",
-                    "retryable": true,
+                    "retryable": retryable,
                     "detail": reason,
                 });
                 let mut resp = (StatusCode::UNAUTHORIZED, Json(body)).into_response();
@@ -90,10 +102,11 @@ mod tests {
     /// mechanically distinguishable from a real 403 authz denial.
     #[test]
     fn enrichment_failure_is_401_with_retry_signal() {
-        let resp = AuthError::EnrichmentFailed(
-            "Userinfo endpoint returned error: {\"error\":\"invalid_token\"} status=400"
+        let resp = AuthError::EnrichmentFailed {
+            reason: "Userinfo endpoint returned error: {\"error\":\"invalid_token\"} status=400"
                 .to_string(),
-        )
+            retryable: true,
+        }
         .into_response();
 
         assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
@@ -123,9 +136,44 @@ mod tests {
     /// never through AuthError.
     #[test]
     fn enrichment_failure_is_never_403() {
-        let enrich_resp = AuthError::EnrichmentFailed("x".to_string()).into_response();
+        let enrich_resp = AuthError::EnrichmentFailed {
+            reason: "x".to_string(),
+            retryable: true,
+        }
+        .into_response();
         assert_ne!(enrich_resp.status(), StatusCode::FORBIDDEN);
         assert_eq!(enrich_resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    /// f7348414/17286174 guard: the 401 envelope must never be
+    /// self-contradictory — the structured `retryable` field mirrors the
+    /// upstream classification in BOTH directions. A terminal token
+    /// rejection (pep retryable=false, the window-4..7 specimen class)
+    /// must answer retryable:false so a client honoring either signal
+    /// alone gets the SAME (correct) retry policy.
+    #[test]
+    fn envelope_retryable_mirrors_classification_both_ways() {
+        for retryable in [true, false] {
+            let resp = AuthError::EnrichmentFailed {
+                reason: format!(
+                    "auth degraded (retryable={retryable}): userinfo returned HTTP 400 … invalid_token"
+                ),
+                retryable,
+            }
+            .into_response();
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+            let body = resp.into_body();
+            let bytes = futures::executor::block_on(axum::body::to_bytes(
+                axum::body::Body::new(body),
+                4096,
+            ))
+            .unwrap();
+            let v: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON body");
+            assert_eq!(
+                v["retryable"], retryable,
+                "structured retryable must mirror the classification (retryable={retryable})"
+            );
+        }
     }
 
     #[test]
