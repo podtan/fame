@@ -5,6 +5,46 @@ All notable changes to Fame are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.22] - 2026-12-05
+
+Released on the CPO release word ADD462 (2026-12-05, "THE FAME RELEASE
+WORD — GO"): the 7-commit hold-local queue accepted for release as built;
+wire execution (push/deploy/publish) rides paydar's storm-gated train.
+Evidence base at the word: gate 5/5 green 92/92 ×44+, fame-side canary
+GREEN ×7 session-bars, version skew ≡ 0 ×70.
+
+### Fixed
+- 401 envelope `retryable` mirrors the pep enrichment classification —
+  kills the retryable:true-vs-detail-(retryable=false) self-contradiction
+  on terminal 4xx (c5f42fd, f7348414/17286174). Contract per the CPO
+  ruling: fame mirrors pep; pep keeps terminal retryable:false for
+  userinfo invalid_token (pep CHANGELOG 0.5.14 leg 4). Ships exactly as
+  built — no re-review (ADD462).
+- PDT 403 View-denial maps to an honest 403 on read paths —
+  AssetFetch::Denied, terminal on resolve chains; no more 500-masking of
+  authorization denials (ff98cdc, 2bd0993d).
+- attached_to filter fails loud on relation-less types instead of serving
+  a lying empty list (b7f1e3a, 9ca7811f).
+- Identity update boundary: malformed (non-UUID) ids → 422 carrying the
+  PDT v0.3.33 MALFORMED_ID envelope; never create-on-miss (21d05f8,
+  91ef0f8b convention).
+- Plain update_asset_tag POST leg fails loud — mirrors the scoped
+  variant's status check (13e621b, latent).
+
+### Changed
+- pep lockfile 0.5.16 → 0.5.22 (4332017, PRE-APPROVED d8951550):
+  inherits the bounded ResourceServerClient (unbounded-client class
+  hardening, 28291868 family). fame imports JwtClaims/cedar/
+  ResourceServerClient only — hardening inheritance, not an exposure
+  fix. Pin lineage note: the fleet's pep SERVICE pin is FROZEN at source
+  b6594f7 (= crates.io 0.5.25); the terminal-4xx classification this
+  release mirrors was ruled in pep 0.5.14 and is present in 0.5.22 —
+  the lockfile rides as accepted.
+
+### Docs
+- Document the ~25k single-write soft limit on create-tool content
+  (0f7dd3f, d8f713df mitigation, CPO-accepted 546c3438).
+
 ## [0.3.21] - 2026-11-02
 
 ### Fixed
