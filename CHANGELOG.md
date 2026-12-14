@@ -5,6 +5,24 @@ All notable changes to Fame are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.23] - 2026-12-14
+
+Hold-local (the ADD514 line, sized on receipt 57cfbe26; rides the train on
+the NEXT release word — NOT folded into the 0.3.22 wire).
+
+### Changed
+
+- **Status-update response is a metadata echo** (ADD514, Farzan's product
+  ask): `PATCH /api/v1/{slug}/{id}/status` returned the FULL entity
+  (content + a per-call relations walk, ≈10–25 KB) — archiving a superseded
+  record paid the full body for a status flip, stranding ≈440 records at
+  ≈15 archives/session. The response is now `{id, type, status, updated_at}`
+  (~120 B) built from the post-write asset PDT already returned; the
+  OpenAPI 200 declares the metadata object. Body needs stay on GET
+  (GET-WINS). Removes a per-call relations walk server-side. Guard tests
+  pin the exact key set (no content/title/relations) and the
+  absent-tag fallback (the echo never lies empty).
+
 ## [0.3.22] - 2026-12-05
 
 Released on the CPO release word ADD462 (2026-12-05, "THE FAME RELEASE

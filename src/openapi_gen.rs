@@ -289,11 +289,18 @@ pub fn generate_merged_openapi(configs: &[Arc<EntityConfig>]) -> OpenApi {
                 },
                 "responses": {
                     "200": {
-                        "description": "Status updated",
+                        "description": "Status updated — metadata echo {id, type, status, updated_at} (ADD514: the full entity no longer rides the status response; body needs stay on GET)",
                         "content": {
                             "application/json": {
                                 "schema": {
-                                    "$ref": format!("#/components/schemas/{}", entity_name)
+                                    "type": "object",
+                                    "properties": {
+                                        "id": {"type": "string"},
+                                        "type": {"type": "string", "description": "entity slug"},
+                                        "status": {"type": "string", "description": "the status that landed"},
+                                        "updated_at": {"type": "string", "description": "server post-write stamp"}
+                                    },
+                                    "required": ["id", "type", "status", "updated_at"]
                                 }
                             }
                         }

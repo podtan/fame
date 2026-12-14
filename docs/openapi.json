@@ -9,7 +9,7 @@
     "license": {
       "name": "MIT OR Apache-2.0"
     },
-    "version": "0.3.22"
+    "version": "0.3.23"
   },
   "paths": {
     "/api/v1/agent-identitys": {
@@ -245,11 +245,34 @@
         },
         "responses": {
           "200": {
-            "description": "Status updated",
+            "description": "Status updated — metadata echo {id, type, status, updated_at} (ADD514: the full entity no longer rides the status response; body needs stay on GET)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Agent Identity"
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "type",
+                    "status",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "the status that landed"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "entity slug"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "description": "server post-write stamp"
+                    }
+                  }
                 }
               }
             }
@@ -408,11 +431,34 @@
         },
         "responses": {
           "200": {
-            "description": "Status updated",
+            "description": "Status updated — metadata echo {id, type, status, updated_at} (ADD514: the full entity no longer rides the status response; body needs stay on GET)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Episodic Memory"
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "type",
+                    "status",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "the status that landed"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "entity slug"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "description": "server post-write stamp"
+                    }
+                  }
                 }
               }
             }
@@ -571,11 +617,34 @@
         },
         "responses": {
           "200": {
-            "description": "Status updated",
+            "description": "Status updated — metadata echo {id, type, status, updated_at} (ADD514: the full entity no longer rides the status response; body needs stay on GET)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Procedural Memory"
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "type",
+                    "status",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "the status that landed"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "entity slug"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "description": "server post-write stamp"
+                    }
+                  }
                 }
               }
             }
@@ -734,11 +803,34 @@
         },
         "responses": {
           "200": {
-            "description": "Status updated",
+            "description": "Status updated — metadata echo {id, type, status, updated_at} (ADD514: the full entity no longer rides the status response; body needs stay on GET)",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Semantic Memory"
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "type",
+                    "status",
+                    "updated_at"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "the status that landed"
+                    },
+                    "type": {
+                      "type": "string",
+                      "description": "entity slug"
+                    },
+                    "updated_at": {
+                      "type": "string",
+                      "description": "server post-write stamp"
+                    }
+                  }
                 }
               }
             }

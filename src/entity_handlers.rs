@@ -1058,7 +1058,7 @@ mod auth_context_stamp_tests {
 #[cfg(test)]
 mod status_lifecycle_tests {
     use super::*;
-    use crate::pdt::{PdtAsset, PdtTagSummary};
+    use crate::pdt::{PdtAsset, PdtTag, PdtTagSummary};
 
     pub(crate) fn memory_config() -> EntityConfig {
         let toml_str = r#"
@@ -1224,6 +1224,97 @@ in_views = ["list", "detail"]
         );
         assert!(matches(&archived, "archived"));
         assert!(!matches(&archived, "active"));
+    }
+
+    /// ADD514 guard (0.3.23): the status-update response is the metadata
+    /// echo — EXACTLY {id, type, status, updated_at}. The pre-0.3.23 shape
+    /// returned the full entity (content + relations) — ≈10–25 KB per call.
+    /// This test pins BOTH directions: every heavy key absent, every echo
+    /// key present with the server-truth value.
+    #[test]
+    fn status_update_response_is_metadata_echo_never_full_entity() {
+        let asset = PdtAsset {
+            id: "mem-echo-1".to_string(),
+            title: "Episode: a very long body that must never echo".to_string(),
+            content: "FULL BODY — must never appear in a status response".to_string(),
+            tags: vec![
+                PdtTag {
+                    id: String::new(),
+                    category: "type".to_string(),
+                    value: "agent-memory".to_string(),
+                    added_by: String::new(),
+                    added_at: String::new(),
+                },
+                PdtTag {
+                    id: String::new(),
+                    category: "status".to_string(),
+                    value: "archived".to_string(),
+                    added_by: String::new(),
+                    added_at: String::new(),
+                },
+            ],
+            metadata: HashMap::new(),
+            created_at: "2026-12-14T10:00:00Z".to_string(),
+            updated_at: "2026-12-14T19:30:00Z".to_string(),
+            created_by: String::new(),
+            updated_by: String::new(),
+            deleted_at: None,
+            auth_context: None,
+        };
+        let echo = status_update_echo(&asset, "episodic-memory", "archived");
+        let obj = echo.as_object().expect("echo is an object");
+        // EXACT key set — no content, no title, no relations, no field
+        // projections. A future field added here must be a deliberate
+        // contract change, not drift.
+        let mut keys: Vec<&String> = obj.keys().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            vec!["id", "status", "type", "updated_at"],
+            "echo carries EXACTLY id/type/status/updated_at — nothing heavy"
+        );
+        assert_eq!(obj["id"], "mem-echo-1");
+        assert_eq!(obj["type"], "episodic-memory");
+        assert_eq!(
+            obj["status"], "archived",
+            "status reads the asset's post-write tag — the server's truth"
+        );
+        assert_eq!(
+            obj["updated_at"], "2026-12-14T19:30:00Z",
+            "updated_at is the server post-write stamp"
+        );
+        // Byte-size sanity: the echo is ~120 B, not ~10–25 KB.
+        assert!(
+            echo.to_string().len() < 200,
+            "echo stays small ({} B) — a full-entity regression would blow this",
+            echo.to_string().len()
+        );
+    }
+
+    /// ADD514 guard, fallback leg: an asset whose returned tag set omits
+    /// `status` echoes the REQUESTED status — never an empty/absent status
+    /// (a lying echo would be worse than the old heavy body).
+    #[test]
+    fn status_echo_falls_back_to_requested_status_when_tag_absent() {
+        let asset = PdtAsset {
+            id: "mem-echo-2".to_string(),
+            title: String::new(),
+            content: String::new(),
+            tags: vec![],
+            metadata: HashMap::new(),
+            created_at: String::new(),
+            updated_at: "2026-12-14T19:31:00Z".to_string(),
+            created_by: String::new(),
+            updated_by: String::new(),
+            deleted_at: None,
+            auth_context: None,
+        };
+        let echo = status_update_echo(&asset, "semantic-memory", "archived");
+        assert_eq!(
+            echo.get("status").and_then(|s| s.as_str()),
+            Some("archived"),
+            "absent tag falls back to the requested status — the echo never lies empty"
+        );
     }
 }
 
@@ -1435,10 +1526,32 @@ async fn update_entity_status_inner(
         }
     };
 
-    let entity =
-        map_asset_to_entity_with_relations(state, instance_id, &asset, &config, token).await;
+    // ADD514 (0.3.23): the response is a metadata echo, not the full
+    // entity. The old tail (map_asset_to_entity_with_relations) returned
+    // content + a relations walk — ≈10–25 KB per call — so archiving a
+    // superseded record paid the full body for a status flip (≈440-record
+    // backlog ≈ 15 archives/session at that cost). The echo carries what
+    // landed: {id, type, status, updated_at} (~120 B), read from the asset
+    // the update already returned server-side. Body needs stay on GET
+    // (GET-WINS); nothing else about the contract changes.
+    Ok(Json(status_update_echo(&asset, &config.slug, new_status)))
+}
 
-    Ok(Json(entity))
+/// Metadata echo for the status-update response (ADD514, 0.3.23).
+///
+/// Built from the post-write asset PDT already returned — the server's own
+/// truth, not a client echo: `status` reads the asset's status tag (the
+/// value `update_asset_tag` just wrote; falls back to the requested status
+/// only if the returned asset somehow omits the tag), `updated_at` is the
+/// server stamp. `type` is the entity slug the caller addressed.
+fn status_update_echo(asset: &PdtAsset, slug: &str, new_status: &str) -> Value {
+    let status = asset.get_tag("status").unwrap_or(new_status);
+    json!({
+        "id": asset.id,
+        "type": slug,
+        "status": status,
+        "updated_at": asset.updated_at,
+    })
 }
 
 /// Update an agent identity's content (charter). PATCH /api/v1/{slug}s/{id}/content
