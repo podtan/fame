@@ -2232,8 +2232,12 @@ mod identity_content_tests {
                 let st = st.clone();
                 async move {
                     let mut db = st.db.lock().unwrap();
-                    db.next_id += 1;
-                    let id = format!("ident-{:04}", db.next_id);
+                    // Real PDT mints UUID entity ids — the mock must too: the
+                    // identity update boundary 422s malformed ids (91ef0f8b)
+                    // BEFORE the Cedar gate, so non-UUID mock ids false-RED
+                    // every authz test on the mock tier (runner run 671: 12 RED
+                    // — the fixtures were the defect, not the guard).
+                    let id = uuid::Uuid::new_v4().to_string();
                     let mut tags: Vec<serde_json::Value> = Vec::new();
                     if let Some(list) = body.get("tags").and_then(|t| t.as_array()) {
                         for t in list {
